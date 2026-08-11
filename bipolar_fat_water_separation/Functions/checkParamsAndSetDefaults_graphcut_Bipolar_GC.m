@@ -170,17 +170,6 @@ else
     imDataParams2.mask_fwseparation = 1;
 end
 
-%% - algoParams.snr_gate (SNR at which a species contributes half weight to the phi/eps inverse problem)
-% The water-derived and fat-derived estimates of the bipolar phase error are
-% combined by fat fraction, which leaves a species weighted even once its own
-% amplitude has reached the noise floor of the odd/even fit. Each equation is
-% gated by snr^2/(snr^2 + snr_gate^2), so the gate is ~1 well above the noise
-% floor and falls off smoothly below it. Set to 0 to disable the gate and
-% recover the ungated fat-fraction weighting.
-if ~isfield(algoParams, 'snr_gate')
-    algoParams2.snr_gate = 3;
-end
-
 %% - algoParams.slice_image (slice to display images to preview results of fat-water separation)
 if ~isfield(algoParams, 'slice_image')
     if nargin > 2

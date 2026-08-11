@@ -259,95 +259,17 @@ if algoParams.plot_debug
 end
 
 
-ff = zeros(size(c_ff));
-wf = ff;
+%% Binary fat and water mask (after thresholding using a specific values included in structure params)
 
-% Generate simple SNR mask
-mag = squeeze(sqrt(sum(abs(input_signal_bipolar_RO).^2, [4 5])));
-if isfield(algoParams, 'snr_thresh')
-    % Threshold supplied by the caller, so that slices corrected in separate
-    % jobs all share the same volume-wide value
-    snr_thresh = algoParams.snr_thresh;
-else
-    mask_SNR = mask & mag>0.1*max(mag(:));
-    snr_thresh = prctile(mag(mask_SNR),25);
-end
+ff = zeros(matrix_size(1:3));
 
-ff_DualGC = abs(Fat_bipolar_odd)./(abs(Water_bipolar_odd) + abs(Fat_bipolar_odd));
-wf_DualGC = abs(Water_bipolar_odd)./(abs(Water_bipolar_odd) + abs(Fat_bipolar_odd));
-thresh = wf_DualGC>0.15 & ff_DualGC>0.15 & mag>snr_thresh;
+ff (c_ff>=algoParams.weight) = 1;
+ff (c_ff<algoParams.weight) = 0;
 
-% Evaluate pixel against SNR & extreme fraction threshold
-ff(thresh) = c_ff(thresh);
-wf(thresh) = c_wf(thresh);
+ff = ff.*mask(:,:,:);
+wf = (1 - ff).*mask(:,:,:);
 
-% Binary assignment for those outside threshold
-ff(~thresh & c_ff>=algoParams.weight) = 1;
-wf(~thresh & c_ff<algoParams.weight) = 1;
-
-ff = ff.*mask;
-wf = wf.*mask;
-
-%% Soft SNR gates for the phi/eps inverse problem
-% The inverse problem further down combines a water-derived and a fat-derived
-% estimate of the bipolar phase error, weighted by wf and ff. Those are
-% fractions summing to one, so a species keeps its share of the weight even
-% once its own amplitude has fallen to the noise floor of the odd/even fit, at
-% which point its phase carries no information. Each equation is therefore
-% additionally gated by the SNR of the species it was derived from.
-%
-% The gate is a smooth function of SNR and is ~1 whenever a species sits well
-% above its noise floor, so genuinely mixed voxels are left untouched and
-% fat/water boundaries are not switched abruptly the way a binary weight
-% selection switches them.
-
-% Per-echo complex noise level, taken from the signal outside the tissue mask
-if any(~mask(:))
-    noise_vox = mag(~mask);
-else
-    noise_vox = mag(mag <= prctile(mag(:), 5));
-end
-sigma_echo = max(sqrt(mean(noise_vox.^2)/numte), eps);
-
-% Noise of the fitted species amplitudes, in units of sigma_echo. The odd and
-% even datasets are each fitted from numte/2 echoes, so their amplitudes are
-% noisier than a fit to the full echo train would be, and the fat amplitude is
-% noisier than the water amplitude.
-R2_nominal = median(R2_DualGC(mask & R2_DualGC > 0));
-if isempty(R2_nominal) || ~isfinite(R2_nominal)
-    R2_nominal = 0;
-end
-kappa_odd  = amplitudeNoiseFactor(TEs_bipolar(1:2:numte), imDataParams.deltaF, algoParams.species(2).relAmps, R2_nominal);
-kappa_even = amplitudeNoiseFactor(TEs_bipolar(2:2:numte), imDataParams.deltaF, algoParams.species(2).relAmps, R2_nominal);
-
-% b1 is limited by the weaker of the two water amplitudes, b2 by the weaker of
-% the two fat amplitudes
-snr_w = min(abs(Water_bipolar_odd)./(sigma_echo*kappa_odd(1)), ...
-            abs(Water_bipolar_even)./(sigma_echo*kappa_even(1)));
-snr_f = min(abs(Fat_bipolar_odd)./(sigma_echo*kappa_odd(2)), ...
-            abs(Fat_bipolar_even)./(sigma_echo*kappa_even(2)));
-
-% max(.,eps) on the denominator so that snr_gate = 0 (gate disabled) does not
-% turn a zero-amplitude voxel into 0/0
-gate_w = snr_w.^2./max(snr_w.^2 + algoParams.snr_gate^2, eps);
-gate_f = snr_f.^2./max(snr_f.^2 + algoParams.snr_gate^2, eps);
-
-wgt_w = wf.*gate_w;
-wgt_f = ff.*gate_f;
-
-% Where both gates have closed there is no information either way, so fall back
-% to the ungated weights rather than hand the solver an all-zero system
-degenerate = (wgt_w + wgt_f) <= 0;
-wgt_w(degenerate) = wf(degenerate);
-wgt_f(degenerate) = ff(degenerate);
-
-if VERBOSE
-    fprintf('\nSNR gate (k = %g): sigma_echo = %.3g, amplitude noise = %.3g (water) / %.3g (fat)', ...
-            algoParams.snr_gate, sigma_echo, sigma_echo*kappa_odd(1), sigma_echo*kappa_odd(2));
-    fprintf('\n  gate_f < 0.5 in %.1f%% of masked voxels', 100*mean(gate_f(mask>0) < 0.5));
-end
-
-clear c_ff c_wf mag mask_SNR ff_DualGC wf_DualGC snr_w snr_f gate_w gate_f noise_vox degenerate
+clear c_ff c_wf
 
 if algoParams.plot_debug
 % Binary mask derived from the initial fat fraction
@@ -404,7 +326,7 @@ correction_map = b1;
 % Calculate b matrix
 b1(:,:,vec_slices) = 0.5.*(log(Water_bipolar_even(:,:,vec_slices)) - log(Water_bipolar_odd(:,:,vec_slices)));
 b2(:,:,vec_slices) = 0.5.*(log(Fat_bipolar_even(:,:,vec_slices)) - log(Fat_bipolar_odd(:,:,vec_slices)));
-b(:,:,:,vec_slices) = cat(1, reshape(wgt_w(:,:,vec_slices).*b1(:,:,vec_slices), [1 size(wgt_w(:,:,vec_slices))]), reshape(wgt_f(:,:,vec_slices).*b2(:,:,vec_slices), [1 size(wgt_w(:,:,vec_slices))]));
+b(:,:,:,vec_slices) = cat(1, reshape(wf(:,:,vec_slices).*b1(:,:,vec_slices), [1 size(wf(:,:,vec_slices))]), reshape(ff(:,:,vec_slices).*b2(:,:,vec_slices), [1 size(wf(:,:,vec_slices))]));
 
 if VERBOSE
     tic
@@ -414,16 +336,16 @@ if algoParams.parallel
     % Cell allocation
     b_cell = cell(nSlices,1);
     mask_cell = b_cell;
-    wgt_w_cell = b_cell;
-    wgt_f_cell = b_cell;
+    wf_cell = b_cell;
+    ff_cell = b_cell;
     phi_map_init_cell = b_cell;
     correction_map_unwrapped_cell = b_cell;
     correction_map_cell = b_cell;
     for kk = vec_slices
         b_cell{kk} = b(:,:,:,kk);
         mask_cell{kk} = mask(:,:,kk);
-        wgt_w_cell{kk} = wgt_w(:,:,kk);
-        wgt_f_cell{kk} = wgt_f(:,:,kk);
+        wf_cell{kk} = wf(:,:,kk);
+        ff_cell{kk} = ff(:,:,kk);
         phi_map_init_cell{kk} = phi_map_init(:,:,kk);
         correction_map_unwrapped_cell{kk} = correction_map_unwrapped(:,:,kk);
         correction_map_cell{kk} = correction_map(:,:,kk);
@@ -438,7 +360,7 @@ if algoParams.parallel
             for yy = 1:matrix_size(2)
                 if mask_cell{kk}(xx,yy) == 1
     
-                    A = [1i*wgt_w_cell{kk}(xx,yy),wgt_w_cell{kk}(xx,yy);1i*wgt_f_cell{kk}(xx,yy),wgt_f_cell{kk}(xx,yy)];
+                    A = [1i*wf_cell{kk}(xx,yy),wf_cell{kk}(xx,yy);1i*ff_cell{kk}(xx,yy),ff_cell{kk}(xx,yy)];
     
                     A_tik = ctranspose(A)*A + tik_reg*eye(2);
                     b_tik = ctranspose(A) * b_cell{kk}(:,xx,yy);
@@ -469,7 +391,7 @@ if algoParams.parallel
         correction_map(:,:,kk) = correction_map_cell{kk};
     end
 
-    clear b_cell mask_cell wgt_w_cell wgt_f_cell phi_map_init_cell correction_map_unwrapped_cell correction_map_cell
+    clear b_cell mask_cell wf_cell ff_cell phi_map_init_cell correction_map_unwrapped_cell correction_map_cell
 
 else
     % Initialize progress display
@@ -491,7 +413,7 @@ else
             for yy = 1:matrix_size(2)
                 if mask(xx,yy,kk) == 1
 
-                    A = [1i*wgt_w(xx,yy,kk),wgt_w(xx,yy,kk);1i*wgt_f(xx,yy,kk),wgt_f(xx,yy,kk)];
+                    A = [1i*wf(xx,yy,kk),wf(xx,yy,kk);1i*ff(xx,yy,kk),ff(xx,yy,kk)];
 
                     A_tik = ctranspose(A)*A + tik_reg*eye(2);
                     b_tik = ctranspose(A) * b(:,xx,yy,kk);
@@ -1069,26 +991,6 @@ end
 % Preserve prior behavior: keep the residual of the last processed slice
 % (outParams_GC no longer survives the parfor loop above).
 % outParams.residual = residuals{vec_slices(end)};
-end
-
-% Noise of the fitted water and fat amplitudes for one echo set, expressed in
-% units of the per-echo noise level. Returns [water fat].
-%
-% Given the field map and R2*, the amplitudes are the solution of a linear
-% system A*[W;F] = s, so their covariance is sigma^2*inv(A'*A). Only the echo
-% times, the fat spectrum and R2* enter, and the field map drops out because it
-% is a common phase, so this can be evaluated once per echo set. The fat
-% amplitude is the noisier of the two whenever the echo spacing sits close to
-% the fat/water in-phase condition.
-function kappa = amplitudeNoiseFactor(TEs, deltaF, relAmps, R2star)
-    TEs = TEs(:);
-    fatFreqs = reshape(deltaF(2:end), 1, []);
-    relAmps  = reshape(relAmps, 1, []);
-    cfat  = sum(relAmps.*exp(1i*2*pi*fatFreqs.*TEs), 2);
-    decay = exp(-R2star*TEs);
-    A = [decay, decay.*cfat];
-    kappa = reshape(sqrt(real(diag(inv(A'*A)))), 1, []);
-    kappa = max(kappa, eps);
 end
 
 % Update display percentage

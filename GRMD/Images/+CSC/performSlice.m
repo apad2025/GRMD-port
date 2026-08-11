@@ -1,10 +1,9 @@
 % Correct chemical shift for a single slice
-function [D, Data, Stats] = performSlice(D, flags, sl, snr_thresh)
+function [D, Data, Stats] = performSlice(D, flags, sl)
 % Inputs:
 %             D: data structure
 %         flags: processing structure
 %            sl: slice to correct
-%    snr_thresh: volume-wide SNR threshold (see CSC.snrThreshold)
 %
 % Outputs:
 %             D: data structure, with the echo times updated to match
@@ -28,8 +27,7 @@ function [D, Data, Stats] = performSlice(D, flags, sl, snr_thresh)
 
     % Algorithm-specific parameters
     algoParams = CSC.grabPars(flags);
-    algoParams.parallel   = false;      % one slice per job, so no pool is needed
-    algoParams.snr_thresh = snr_thresh; % keep the threshold identical across jobs
+    algoParams.parallel = false;        % one slice per job, so no pool is needed
 
     % Isolate flags
     verboseFLAG = flags.verbose;

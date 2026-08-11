@@ -280,21 +280,16 @@ if ppFLAG
 end
 
 %% Slice-wise processing
-% Location of the per-slice saves & of the threshold they have to share
+% Location of the per-slice saves
 pth_slices = fullfile(pth_1H, [snames.CorrectedCS, '_slices']);
-fl_snr = fullfile(pth_slices, 'SNRThreshold.mat');
 
 if strcmp(stage, 'prep')
     if ~isfolder(pth_slices), mkdir(pth_slices); end
 
-    % Cache the volume-wide SNR threshold, which every slice must share
-    snr_thresh = CSC.snrThreshold(D_raw, flags);
-    save(fl_snr, 'snr_thresh');
-
-    if flags.verbose; fprintf('\nPreprocessing complete (SNR threshold: %g)\n', snr_thresh); end
+    if flags.verbose; fprintf('\nPreprocessing complete\n'); end
     return
-elseif ~strcmp(stage, 'all') && ~isfile(fl_snr)
-    error('No SNR threshold found in %s. Run DogAnalysis with CSC_STAGE=prep first.', pth_slices)
+elseif ~strcmp(stage, 'all') && ~isfolder(pth_slices)
+    error('No slice folder found at %s. Run DogAnalysis with CSC_STAGE=prep first.', pth_slices)
 end
 
 % Plot data
@@ -415,8 +410,7 @@ if ~D.Flags.CorrectedChemicalShift && cscFLAG
                 error('SLURM_ARRAY_TASK_ID is not set. Slice-wise correction needs a slice index.')
             end
 
-            load(fl_snr, 'snr_thresh')
-            [D, Data, Stats] = CSC.performSlice(D, flags, sl, snr_thresh);
+            [D, Data, Stats] = CSC.performSlice(D, flags, sl);
 
             TE = D.TE;
             save(fullfile(pth_slices, sprintf('%s_%03i.mat', snames.CorrectedCS, sl)), 'Data', 'TE', 'Stats', '-v7.3');

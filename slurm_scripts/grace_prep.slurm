@@ -3,14 +3,14 @@
 # grace_prep.slurm           Stage 1/3 of the slice-wise separation pipeline
 #
 # Preprocesses the dataset (zero-fill, mask, trim), saves RAWzip.mat, and
-# caches the volume-wide SNR threshold that every slice job has to share.
+# creates the folder the slice jobs write into.
 #
 # Submit using the command:   sbatch grace_prep.slurm
 # Then, in order:             sbatch grace_slices.slurm
 #                             sbatch grace_combine.slurm
 #
-# Skip straight to grace_slices.slurm if RAWzip.mat and SNRThreshold.mat
-# already exist for this dog & date.
+# Skip straight to grace_slices.slurm if RAWzip.mat already exists for this
+# dog & date.
 #############################################################################
 #SBATCH --job-name=fwsep_prep
 #SBATCH --time=02:00:00
