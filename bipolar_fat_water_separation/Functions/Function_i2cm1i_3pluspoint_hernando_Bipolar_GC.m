@@ -206,9 +206,27 @@ lmap = lmap + mean(lmap(:))*LMAP_EXTRA;
 
 % Initialize the field map indices
 if algoParams.fm_init == 1
-    % Grad the indices from the from the params structure if they were
+    % Grab the indices from the params structure if they were
     % already calculated
+    if ~isfield(algoParams, 'index_fm_init')
+        error('Bipolar_GC:missingSeed', ...
+              ['algoParams.fm_init == 1 but algoParams.index_fm_init was not ' ...
+               'supplied. Build it with fm_seed_index.']);
+    end
     cur_ind = algoParams.index_fm_init;
+
+    % graphCutIterations uses cur_ind as a linear index into residual and calls
+    % diff(cur_ind,2,1) on it, so a wrong size or a non-integer value fails deep
+    % inside the solver with an opaque message. Catch it here instead. Note the
+    % size to match is the SUBSAMPLED image, not the original.
+    expected = size(imDataParams.images(:,:,1,1,1));
+    if ~isequal(size(cur_ind), expected)
+        error('Bipolar_GC:badSeedSize', ...
+              ['algoParams.index_fm_init is %s but the (subsampled) image is %s. ' ...
+               'Seeds must be decimated on the same START:SUBSAMPLE:end grid.'], ...
+              mat2str(size(cur_ind)), mat2str(expected));
+    end
+    cur_ind = min(max(double(round(cur_ind)), 1), algoParams.NUM_FMS);
 else
     cur_ind = ceil(length(fms)/2)*ones(size(imDataParams.images(:,:,1,1,1)));
 end
@@ -273,7 +291,11 @@ for ka = 1:size(imDataParams.images,6)
 
     if DO_OT ~= 1
         % If no Optimization Transfer, just get the water/fat images
-        [amps,error] = decomposeGivenFieldMapAndDampings_Bipolar_GC(curParams,algoParams, fm,r2starmap(:,:,ka),r2starmap(:,:,ka));
+        % Ask for one output only: the second (remerror) was never read, and
+        % requesting it makes decomposeGivenFieldMapAndDampings_Bipolar_GC run a
+        % per-voxel norm() it can otherwise skip. Naming it "error" also shadowed
+        % the built-in for the whole function, which broke error() calls above.
+        amps = decomposeGivenFieldMapAndDampings_Bipolar_GC(curParams,algoParams, fm,r2starmap(:,:,ka),r2starmap(:,:,ka));
 
         waterimage_odd = squeeze(amps(:,:,1,:));
         fatimage_odd = squeeze(amps(:,:,2,:));

@@ -112,6 +112,62 @@ if algoParams.DO_OT
     OTiters = GCsteps_bipolar;
 end
 
+%% Initial field map seed for the odd/even (DualGC) graph cut
+% Splitting the train into odd/even echoes doubles the effective echo spacing to
+% 2*dTE, and the block-diagonal VARPRO residual is then EXACTLY periodic in the
+% field map with period 1/(2*dTE): a shift of one period multiplies each
+% sub-train by a constant phase, which its own free complex water/fat pair
+% absorbs. The shared field map constraint does not recover the 1/dTE period.
+% So the graph cut cannot pick a period branch from the data, and range_fm
+% typically spans several of them. Seeding it from an unwrapped first-echo phase
+% gives it a branch to start in.
+index_seed = [];
+if algoParams.fm_init
+    if exist('qualityGuidedUnwrapping', 'file') ~= 2
+        error('Function_Bipolar_GC:noUnwrapper', ...
+              ['algoParams.fm_init is set but qualityGuidedUnwrapping is not on the ' ...
+               'path. Add Quality_guided_unwrapping/ (see DogAnalysis.m), or set ' ...
+               'algoParams.fm_init = 0.']);
+    end
+
+    if VERBOSE
+        fprintf('\nUnwrapping first-echo phase for the field map seed...');
+        tic
+    end
+
+    % First echo of exactly the data the graph cut will see: the
+    % PrecessionIsClockwise conjugation above has already been applied, so the
+    % handedness matches the exp(+1i*2*pi*psi*t) convention of the signal model.
+    ph1 = angle(squeeze(input_signal_bipolar_RO(:,:,:,1,1)));
+    mg1 =   abs(squeeze(input_signal_bipolar_RO(:,:,:,1,1)));
+
+    % qualityGuidedUnwrapping picks its 3D branch on numel(size(mask)) >= 3, and
+    % only that branch has its helper (GuidedFloodFill_3D) in this repo -- the 2D
+    % branch needs PhaseDerivativeVariance and GuidedFloodFill_r1, which are not
+    % here. MATLAB drops trailing singletons, so a one-slice volume would silently
+    % fall into the unimplemented branch. Seed off the whole volume, always.
+    if size(ph1, 3) < 2
+        error('Function_Bipolar_GC:seedNeeds3D', ...
+              ['The field map seed needs the full volume (got %d slices). ' ...
+               'qualityGuidedUnwrapping falls back to a 2D branch whose helpers ' ...
+               'are not in this repo.'], size(ph1, 3));
+    end
+
+    phUnwrap = qualityGuidedUnwrapping(ph1, logical(mask), mg1);
+
+    % rad at TE(1) -> Hz -> index on fms = linspace(range_fm(1), range_fm(2),
+    % NUM_FMS), decimated onto the same START:SUBSAMPLE:end grid that
+    % Function_i2cm1i sizes cur_ind from.
+    index_seed = fm_seed_index(phUnwrap, imDataParams.TE(1), algoParams, ...
+                     struct('mask', mask, 'phWrapped', ph1, 'wrap', false, ...
+                            'period', 1/(2*(imDataParams.TE(2) - imDataParams.TE(1)))));
+
+    if VERBOSE
+        tttime = toc;
+        fprintf('Done (%.2f sec)', tttime);
+    end
+end
+
 %% Parallel pool sized to the SLURM allocation
 if algoParams.parallel
     % Use one fewer worker than allocated cores in SLURM script
@@ -146,16 +202,24 @@ end
 if algoParams.parallel
     % assign only the relevant indexed parameters to each tmp worker
     imDataParams_cell = Water_bipolar_odd;
+    algoParams_cell   = Water_bipolar_odd;
     for kk = vec_slices
         imDataParams_cell{kk} = imDataParams;
         imDataParams_cell{kk}.images = imDataParams.images(:,:,kk,:,:);
         imDataParams_cell{kk}.mask = mask(:,:,kk);
         imDataParams_cell{kk}.sliceofint = kk;
+
+        % Function_i2cm1i reads the seed from algoParams, so algoParams has to be
+        % sliced per worker rather than broadcast.
+        algoParams_cell{kk} = algoParams;
+        if algoParams.fm_init
+            algoParams_cell{kk}.index_fm_init = index_seed(:,:,kk);
+        end
     end
     GCsteps_bipolar = mat2cell(GCsteps_bipolar,ones(matrix_size(3),1));
 
     parfor kk = vec_slices
-        outParams_bipolar = Function_i2cm1i_3pluspoint_hernando_Bipolar_GC(imDataParams_cell{kk}, algoParams, VERBOSE);
+        outParams_bipolar = Function_i2cm1i_3pluspoint_hernando_Bipolar_GC(imDataParams_cell{kk}, algoParams_cell{kk}, VERBOSE);
     
         Water_bipolar_odd{kk} = outParams_bipolar.species(1).amps;
         Fat_bipolar_odd{kk} = outParams_bipolar.species(2).amps;
@@ -195,7 +259,12 @@ else
         end
 
         imDataParams.sliceofint = kk;
-        outParams_bipolar = Function_i2cm1i_3pluspoint_hernando_Bipolar_GC(imDataParams, algoParams, VERBOSE);
+
+        curAlgoParams = algoParams;
+        if algoParams.fm_init
+            curAlgoParams.index_fm_init = index_seed(:,:,kk);
+        end
+        outParams_bipolar = Function_i2cm1i_3pluspoint_hernando_Bipolar_GC(imDataParams, curAlgoParams, VERBOSE);
 
         Water_bipolar_odd(:,:,kk) = outParams_bipolar.species(1).amps;
         Fat_bipolar_odd(:,:,kk) = outParams_bipolar.species(2).amps;

@@ -57,6 +57,7 @@ function algoParams = grabPars(flags)
             algoParams.TRY_PERIODIC_RESIDUAL    = 1;                           % Take advantage of periodic residual if uniform TEs (will change range_fm)  
             algoParams.DO_OT                    = 1;                           % 0,1 flag to enable optimization transfer descent (final stage of field map estimation)
             algoParams.tik_reg                  = 0;                           % Tikhonov regularization binary flag
+            algoParams.fm_init                  = 1;                           % Seed the odd/even graph cut from an unwrapped first-echo phase. The odd/even residual is exactly periodic with period 1/(2*dTE), so without a seed the graph cut picks a period branch by regularization alone
             algoParams.plot_debug               = false;
             algoParams.parallel                 = false;
             algoParams.seed                     = 0;                           % rng seed. If empty, seed will not be set

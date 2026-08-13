@@ -30,7 +30,11 @@ function D = vectorized_fat_water(D, opts)
 %       .plot_debug : show the toolbox's intermediate figures (default false)
 %       .weight     : odd/even correction weight for the phi/eps fit (default 0.5)
 %       .tik_reg    : Tikhonov regularization in the phi/eps fit (default 0)
-%       .fm_init    : use an initial field-map guess (default 0)
+%       .fm_init    : seed the odd/even graph cut with a field map unwrapped
+%                     from the first echo (default 1). The odd/even residual is
+%                     exactly periodic with period 1/(2*dTE), so without a seed
+%                     the graph cut picks a period branch by regularization
+%                     alone. Needs Quality_guided_unwrapping/ on the path.
 %       .trim_last_echo : if the echo count is odd, drop the last echo to make
 %                         it even instead of erroring (default true). The
 %                         trimmed D.Data.Image / D.TE are returned, so the saved
@@ -56,7 +60,7 @@ function D = vectorized_fat_water(D, opts)
     if ~isfield(opts, 'plot_debug'), opts.plot_debug = false;      end
     if ~isfield(opts, 'weight'),     opts.weight     = 0.5;        end
     if ~isfield(opts, 'tik_reg'),    opts.tik_reg    = 0;          end
-    if ~isfield(opts, 'fm_init'),    opts.fm_init    = 0;          end
+    if ~isfield(opts, 'fm_init'),    opts.fm_init    = 1;          end
     if ~isfield(opts, 'trim_last_echo'), opts.trim_last_echo = true; end
     % Target magnitude for the max-flow cut so its int32 edge capacities neither
     % overflow (INT32_MAX = 2.147e9) nor lose precision under floor(). See the
@@ -182,5 +186,6 @@ function D = vectorized_fat_water(D, opts)
                    'FieldMapNumbers', algoParams.NUM_FMS, ...
                 'GraphCutIterations', algoParams.NUM_ITERS, ...
                             'Lambda', algoParams.lambda, ...
-                            'Weight', algoParams.weight);
+                            'Weight', algoParams.weight, ...
+                    'FieldMapSeeded', algoParams.fm_init);
 end
