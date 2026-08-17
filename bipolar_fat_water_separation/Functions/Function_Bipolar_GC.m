@@ -521,6 +521,8 @@ end
 correction_map(isnan(correction_map)) = 0;
 correction_map_unwrapped(isnan(correction_map_unwrapped)) = 0;
 
+correction_map_unwrapped = correction_map;
+
 %% Smoothing
 if isfield(algoParams, 'sigma')
     % Pad array
