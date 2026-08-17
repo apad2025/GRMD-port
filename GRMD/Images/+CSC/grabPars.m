@@ -48,6 +48,7 @@ function algoParams = grabPars(flags)
             algoParams.MAX_ITERS                = 300;                         % Maximum number of graph cut iterations
             algoParams.MAX_STALLEDITERS         = 10;                          % Maximum number of stalled iterations before convergence
             algoParams.MAX_STALLEDITERS_bGC     = 5;                           % Maximum number of stalled iterations before convergence in Bipolar_GC
+            algoParams.sigma                    = 1;                           % Gaussian smoothing width for the correction map
             algoParams.GCconvTol                = 5e-4;                        % Relative energy-improvement tolerance
             algoParams.OTconvTol                = 2e-2;                        % Relative gradient norm tolerance
             algoParams.SUBSAMPLE                = flags.subsample;             % Spatial subsampling for field map estimation (for speed)

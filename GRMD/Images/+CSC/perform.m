@@ -266,10 +266,14 @@ function D = perform(D, flags)
                             'LambdaMapPower', algoParams.LMAP_POWER, ...
                             'LambdaMapSmoothingFactor', algoParams.LMAP_EXTRA, ...
                             'TikhonovRegularization', algoParams.tik_reg, ...
+                            'SmoothingSigma', false, ...
                             'Seed', false);
             if algoParams.DO_OT
                 D.CSCorrection.OptimizationTransfer.Tolerance = algoParams.OTconvTol;
                 D.CSCorrection.OptimizationTransfer.Iterations = outParams.OTiters;
+            end
+            if isfield(algoParams,'sigma') && ~isempty(algoParams.sigma)
+                D.CSCorrection.SmoothingSigma = algoParams.sigma;
             end
             if isfield(algoParams,'seed') && ~isempty(algoParams.seed)
                 D.CSCorrection.Seed = algoParams.seed;
