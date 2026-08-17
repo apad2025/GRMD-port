@@ -84,12 +84,21 @@ if validParams==0
 end
 
 % Get data dimensions
-[sx,sy,sz,C,N] = size(imDataParams.images);
+[sx,sy,sz,C,numte] = size(imDataParams.images);
 
-% If more than one slice, pick central slice
+% If more than one slice, pick slice of interest
 if sz > 1
-    disp('Multi-slice data: processing slice of interest');
-    imDataParams.images = imDataParams.images(:,:,imDataParams.sliceofint,:,:);
+    if isfield(imDataParams, 'sliceofint')
+        disp('Multi-slice data: processing slice of interest');
+        sliceofint = imDataParams.sliceofint;
+    else
+        sliceofint = ceil(sz/2);
+        disp('Multi-slice data: processing central slice');
+    end
+    imDataParams.images = imDataParams.images(:,:,sliceofint,:,:);
+    if algoParams.fm_init && size(algoParams.index_fm_init,3) == sz
+        algoParams.index_fm_init = algoParams.index_fm_init(:,:,sliceofint);
+    end
 end
 
 % If more than one channel, coil combine
@@ -109,12 +118,20 @@ SUBSAMPLE = algoParams.SUBSAMPLE;
 if SUBSAMPLE > 1
     images0 = imDataParams.images;
     START = round(SUBSAMPLE/2);
-    [sx,sy] = size(images0(:,:,1,1,1));
     allX = 1:sx;
     allY = 1:sy;
     subX = START:SUBSAMPLE:sx;
     subY = START:SUBSAMPLE:sy;
     imDataParams.images = images0(subX,subY,:,:,:);
+    [sX,sY,~,~,~] = size(imDataParams.images);
+
+    % Re-grid index_fm_init, if applicable
+    if algoParams.fm_init
+        algoParams.index_fm_init = algoParams.index_fm_init(subX,subY,:);
+    end
+else
+    sX = sx;
+    sY = sy;
 end
 
 % Regularization parameter
@@ -136,11 +153,7 @@ LMAP_EXTRA = algoParams.LMAP_EXTRA;
 DO_OT = algoParams.DO_OT;
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-% Reshape data in odd and even echoes 
-
-% Total number of echoes
-
-numte = size(imDataParams.images,5);
+% Reshape data in odd and even echoes
 
 % Dividing data in odd and even echoes
 
@@ -192,7 +205,6 @@ else
         %     save("/scratch/user/apad/residuals/checkpoint", "residual");
         % end
     end
-
 end
 
 %save tempres.mat residual
@@ -205,7 +217,7 @@ lmap = (sqrt(lmap)).^LMAP_POWER;
 lmap = lmap + mean(lmap(:))*LMAP_EXTRA;
 
 % Initialize the field map indices
-if algoParams.fm_init == 1
+if algoParams.fm_init
     % Grad the indices from the from the params structure if they were
     % already calculated
     cur_ind = algoParams.index_fm_init;
@@ -239,9 +251,9 @@ end
 algoParams.lmap = lmap;
 
 % Preallocate data
-r2starmap = zeros(size(imDataParams.images,1), size(imDataParams.images,2), size(imDataParams.images,6));
-w_odd = zeros(size(imDataParams.images,1), size(imDataParams.images,2), 1, size(imDataParams.images,6));
-f_odd = zeros(size(imDataParams.images,1), size(imDataParams.images,2), 1, size(imDataParams.images,6));
+r2starmap = zeros(sX, sY, size(imDataParams.images,6));
+w_odd = zeros(sX, sY, 1, size(imDataParams.images,6));
+f_odd = zeros(sX, sY, 1, size(imDataParams.images,6));
 w_even = w_odd;
 f_even = f_odd;
 

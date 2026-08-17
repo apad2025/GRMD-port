@@ -157,8 +157,23 @@ if ~isfield(algoParams, 'MAX_STALLEDITERS')
 end
 
 %%   - algoParams.MAX_STALLEDITERS_bipolar = algoParams.MAX_STALLEDITERS; % Maximum number of stalled graph cut iterations before convergence in Bipolar_GC
-if ~isfield(algoParams, 'MAX_STALLEDITERS_bipolar')
-    algoParams2.MAX_STALLEDITERS_bipolar = algoParams2.MAX_STALLEDITERS;
+if ~isfield(algoParams, 'MAX_STALLEDITERS_bGC')
+    algoParams2.MAX_STALLEDITERS_bGC = algoParams2.MAX_STALLEDITERS;
+end
+
+%% - algoParams.fm_init (Binary flag (1->initial guess 0->no initial guess) to enable the use of an initial guess for the field inhomogeneity term )
+if ~isfield(algoParams, 'fm_init') || ~isfield(algoParams, 'index_fm_init')
+    algoParams2.fm_init = false;
+end
+
+%% - algoParams.seed (seed to set rng)
+if isfield(algoParams, 'seed') && isempty(algoParams.seed)
+    algoParams2 = rmfield(algoParams2, 'seed');
+end
+
+%% - algoParams.sigma (smoothing parameter, if not included then smoothing will not be performed)
+if isfield(algoParams, 'sigma') && isempty(algoParams.sigma)
+    algoParams2 = rmfield(algoParams2, 'sigma');
 end
 
 %% Extra parameters to enable fat-water separation with bipolar readouts
@@ -203,7 +218,12 @@ if ~isfield(algoParams, 'weight')
     algoParams2.weight = 0.5;
 end
 
-%% - algoParams.fm_init (Binary flag (1->initial guess 0->no initial guess) to enable the use of an initial guess for the field inhomogeneity term )
-if ~isfield(algoParams, 'fm_init')
-    algoParams2.fm_init = 0;
+%% - algoParams.fm_init_bGC (Binary flag (1->initial guess 0->no initial guess) to enable the use of an initial guess for the field inhomogeneity term )
+if ~isfield(algoParams, 'fm_init_bGC') || ~isfield(algoParams, 'index_fm_init_bGC')
+    algoParams2.fm_init_bGC = false;
+end
+
+%% - algoParams.transferFM (Binary flag to choose if FieldMapDualGC is used as index_fm_init for unipolar run)
+if ~isfield(algoParams, 'transferFM') || isfield(imDataParams, 'index_fm_init')
+    algoParams2.transferFM = false;
 end

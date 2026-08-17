@@ -31,6 +31,8 @@ if nargin < 4
     VERBOSE = false;
 end
 
+binaryFLAG = true; % hardcoded option for now
+
 % The size of the input signal needs to be [3D 1 #echoes], the ones is to
 % represent that the signal corresponds to a single coil (or coil combined
 % image) or [3D #coils #echoes] if coil combination is performed before the
@@ -74,9 +76,20 @@ if isscalar(mask) && mask==1
     imDataParams.mask_fwseparation = mask;
 end
 
-%%% Set MAX_STALLEDITERS
-MAX_STALLEDITERS_bipolar = algoParams.MAX_STALLEDITERS_bipolar;
+%%% Extract bGC variables
+MAX_STALLEDITERS_bGC = algoParams.MAX_STALLEDITERS_bGC;
 MAX_STALLEDITERS = algoParams.MAX_STALLEDITERS;
+fm_init_bGC = algoParams.fm_init_bGC;
+fm_init = algoParams.fm_init;
+algoParams = rmfield(algoParams, ["MAX_STALLEDITERS_bGC","fm_init_bGC"]);
+if fm_init_bGC
+    index_fm_init_bGC = algoParams.index_fm_init_bGC;
+    algoParams = rmfield(algoParams, "index_fm_init_bGC");
+end
+if fm_init
+    index_fm_init = algoParams.index_fm_init;
+    algoParams = rmfield(algoParams, "index_fm_init");
+end
 
 %% Memory allocation
 
@@ -136,8 +149,13 @@ if algoParams.parallel
 end
 
 %% Fat-water separation for odd and even echoes
-% Temporarily set MAX_STALLEDITERS
-algoParams.MAX_STALLEDITERS = MAX_STALLEDITERS_bipolar;
+% Temporarily set bGC variables
+algoParams.MAX_STALLEDITERS = MAX_STALLEDITERS_bGC;
+algoParams.fm_init = fm_init_bGC;
+if fm_init_bGC
+    algoParams.index_fm_init = index_fm_init_bGC;
+end
+clear MAX_STALLEDITERS_bGC index_fm_init_bGC fm_init_bGC
 
 if VERBOSE
     fprintf('\nFat-water separation for odd and even echo datasets slice ');
@@ -146,16 +164,21 @@ end
 if algoParams.parallel
     % assign only the relevant indexed parameters to each tmp worker
     imDataParams_cell = Water_bipolar_odd;
+    algoParams_cell = Water_bipolar_odd;
     for kk = vec_slices
         imDataParams_cell{kk} = imDataParams;
         imDataParams_cell{kk}.images = imDataParams.images(:,:,kk,:,:);
         imDataParams_cell{kk}.mask = mask(:,:,kk);
         imDataParams_cell{kk}.sliceofint = kk;
+        algoParams_cell{kk} = algoParams;
+        if algoParams.fm_init
+            algoParams_cell{kk}.index_fm_init = algoParams.index_fm_init(:,:,kk);
+        end
     end
     GCsteps_bipolar = mat2cell(GCsteps_bipolar,ones(matrix_size(3),1));
 
     parfor kk = vec_slices
-        outParams_bipolar = Function_i2cm1i_3pluspoint_hernando_Bipolar_GC(imDataParams_cell{kk}, algoParams, VERBOSE);
+        outParams_bipolar = Function_i2cm1i_3pluspoint_hernando_Bipolar_GC(imDataParams_cell{kk}, algoParams_cell{kk}, VERBOSE);
     
         Water_bipolar_odd{kk} = outParams_bipolar.species(1).amps;
         Fat_bipolar_odd{kk} = outParams_bipolar.species(2).amps;
@@ -211,8 +234,13 @@ else
     end
 end
 
-% Reset MAX_STALLEDITERS
+% Reset bGC variables for final run
 algoParams.MAX_STALLEDITERS = MAX_STALLEDITERS;
+algoParams.fm_init = fm_init;
+if fm_init
+    algoParams.index_fm_init = index_fm_init;
+end
+clear MAX_STALLEDITERS index_fm_init fm_init
 
 %% Fat and water fraction masks generation
 
@@ -261,15 +289,44 @@ end
 
 %% Binary fat and water mask (after thresholding using a specific values included in structure params)
 
-ff = zeros(matrix_size(1:3));
+ff = zeros(size(c_ff));
 
-ff (c_ff>=algoParams.weight) = 1;
-ff (c_ff<algoParams.weight) = 0;
+if binaryFLAG
+    ff(c_ff >= algoParams.weight) = 1;
+    ff(c_ff < algoParams.weight) = 0;
 
-ff = ff.*mask(:,:,:);
-wf = (1 - ff).*mask(:,:,:);
+    wf = (1 - ff);
+else
+    wf = ff;
 
-clear c_ff c_wf
+    % Generate simple SNR mask
+    mag = squeeze(sqrt(sum(abs(input_signal_bipolar_RO).^2, [4 5])));
+    mask_SNR = mask & mag>0.1*max(mag(:));
+
+    ff_DualGC = abs(Fat_bipolar_odd)./(abs(Water_bipolar_odd) + abs(Fat_bipolar_odd));
+    wf_DualGC = abs(Water_bipolar_odd)./(abs(Water_bipolar_odd) + abs(Fat_bipolar_odd));
+
+    % Fix nan
+    ff_DualGC(isnan(ff_DualGC)) = 0;
+    wf_DualGC(isnan(wf_DualGC)) = 0;
+
+    thresh = wf_DualGC>0.15 & ff_DualGC>0.15 & mag>prctile(mag(mask_SNR),25);
+
+    % Evaluate pixel against SNR & extreme fraction threshold
+    ff(thresh) = c_ff(thresh);
+    wf(thresh) = c_wf(thresh);
+
+    % Binary assignment for those outside threshold
+    ff(~thresh & c_ff>=algoParams.weight) = 1;
+    wf(~thresh & c_ff<algoParams.weight) = 1;
+
+    clear mag mask_SNR ff_DualGC wf_DualGC
+end
+
+ff = ff.*mask;
+wf = wf.*mask;
+
+clear c_ff c_wf mag mask_SNR
 
 if algoParams.plot_debug
 % Binary mask derived from the initial fat fraction
@@ -303,6 +360,11 @@ end
 
 complex_map1_water = (Water_bipolar_odd.*conj(Water_bipolar_even))./(Water_bipolar_odd.*conj(Water_bipolar_odd));
 complex_map1_fat = (Fat_bipolar_odd.*conj(Fat_bipolar_even))./(Fat_bipolar_odd.*conj(Fat_bipolar_odd));
+
+% Fix nan
+complex_map1_water(isnan(complex_map1_water)) = 0;
+complex_map1_fat(isnan(complex_map1_fat)) = 0;
+
 complex_map1_combined = (complex_map1_water.^wf .* complex_map1_fat.^ff);
 
 %%% Calculation of initial phi and eps maps
@@ -444,8 +506,46 @@ if VERBOSE
     fprintf('Done (%.2f sec)\n', tttime)
 end
 
-% Compute residual for all voxels and all field values
-% Note: the residual is computed in a vectorized way, for increased speed
+% Correct for NaN
+correction_map(isnan(correction_map)) = 0;
+correction_map_unwrapped(isnan(correction_map_unwrapped)) = 0;
+
+%% Smoothing
+if isfield(algoParams, 'sigma')
+    % Pad array
+    matrix_sizePad = max(2.^ceil(log2(matrix_size(1:2)+algoParams.sigma/2)));
+    padval = round((matrix_sizePad - matrix_size(1:2))/2);
+    correction_map_unwrapped = padarray(correction_map_unwrapped, [padval zeros(1,numel(matrix_size(3:end)))], "symmetric");
+
+    % Obtain filter kernel
+    sigma = [algoParams.sigma algoParams.sigma];
+    sigma = 2*ceil(2*sigma) + 1;
+    R = (sigma(1)-1)/2;
+    [X,Y] = meshgrid(-R:R,-R:R);
+    kernel = exp(-((X/sigma(2)).^2 + (Y/sigma(1)).^2)/2);
+    kernel = kernel./sum(kernel(:));
+
+    % place a centered kernel in a full-size array
+    K = zeros(matrix_sizePad, matrix_sizePad);
+    K(1+floor(size(K,1)/2)+(-R:R), 1+floor(size(K,2)/2)+(-R:R)) = kernel;
+    kernel = fft2(ifftshift(K));       % ifftshift puts the center at (1,1)
+
+    for kk = vec_slices
+        correction_map_unwrapped(:,:,kk) = ifft2(fft2(correction_map_unwrapped(:,:,kk)).*kernel);
+    end
+
+    % Remove padding
+    correction_map_unwrapped = correction_map_unwrapped(padval(1)+1:end-padval(1), padval(2)+1:end-padval(2),:,:,:);
+
+    clear padval Wmag Fmag reliable sigma R X Y kernel
+
+    % Re-apply artificial wrap
+    solution_reg_imag = imag(correction_map_unwrapped);
+    solution_reg_imag(solution_reg_imag>pi/2) = solution_reg_imag(solution_reg_imag>pi/2) - pi;
+    solution_reg_imag(solution_reg_imag<-pi/2) = solution_reg_imag(solution_reg_imag<-pi/2) + pi;
+    correction_map = 1i.*solution_reg_imag + real(correction_map_unwrapped);
+end
+
 phi_map = imag(correction_map);
 eps_map = real(correction_map);
 
@@ -462,7 +562,7 @@ if algoParams.plot_debug
     tiledlayout(2,4,"TileSpacing","compact","Padding","compact")
 
     if algoParams.crameri_colormap 
-        colormap_paramater = crameri('-grayC');
+        colormap_paramater = crameri('lisbon');
     else
         colormap_paramater = colormap("gray");
     end
@@ -479,18 +579,21 @@ if algoParams.plot_debug
     imagesc(phi_water(:,:,slice_image).*mask(:,:,slice_image))
     axis image
     axis off
+    clim([-1 1])
     title("Water \phi_{initial}", "Interpreter",'tex')
 
     nexttile
     imagesc(phi_fat(:,:,slice_image).*mask(:,:,slice_image))
     axis image
     axis off
+    clim([-1 1])
     title("Fat \phi_{initial}", "Interpreter",'tex')
 
     nexttile
     imagesc(phi_map_init(:,:,slice_image).*mask(:,:,slice_image))
     axis image
     axis off
+    clim([-1 1])
     title("Combined \phi_{initial}", "Interpreter",'tex')
 
     nexttile
@@ -501,38 +604,37 @@ if algoParams.plot_debug
     axis off
     title("\phi_{final}", "Interpreter",'tex')
     hc = colorbar;
-    clim([-1.5 1.5])
+    clim([-1 1])
     ylabel(hc,'[rad]','Units', 'normalized', 'Position', [2.5, 0.5],'Rotation',90);
 
     nexttile
     imagesc(eps_water(:,:,slice_image).*mask(:,:,slice_image))
     axis image
     axis off
-    clim([-1 1])
+    clim([-0.1 0.1])
     title("Water \epsilon_{initial}", "Interpreter",'tex')
 
     nexttile
     imagesc(eps_fat(:,:,slice_image).*mask(:,:,slice_image))
     axis image
     axis off
-    clim([-1 1])
+    clim([-0.1 0.1])
     title("Fat \epsilon_{initial}", "Interpreter",'tex')
 
     nexttile
     imagesc(eps_map_init(:,:,slice_image).*mask(:,:,slice_image))
     axis image
     axis off
-    clim([-1 1])
+    clim([-0.1 0.1])
     title("Combined \epsilon_{initial}", "Interpreter",'tex')
 
     nexttile
     imagesc(eps_map(:,:,slice_image).*mask(:,:,slice_image))
     axis image
     axis off
-    clim([-1 1])
+    clim([-0.1 0.1])
     title("\epsilon_{final}", "Interpreter",'tex')
     hc = colorbar;
-    clim([-1 1])
     ylabel(hc,'[rad]','Units', 'normalized', 'Position', [2.5, 0.5],'Rotation',90);
     colormap(colormap_paramater)
 end
@@ -612,7 +714,7 @@ if algoParams.plot_debug
     axis off
     title("Phase Modulation (TE_2)","Interpreter","tex")
     hc = colorbar;
-    %clim([0 1])
+    clim([-1 1])
     ylabel(hc,'[rad]','Units', 'normalized', 'Position', [2.5, 0.5],'Rotation',90);
 
     nexttile(FW_tiles, 6)
@@ -622,7 +724,7 @@ if algoParams.plot_debug
     axis off
     title("Amplitude Modulation (TE_2)","Interpreter","tex")
     hc = colorbar;
-    %clim([0 1.5])
+    clim([-0.1 0.1])
     ylabel(hc,'[a.u.]','Units', 'normalized', 'Position', [2.5, 0.5],'Rotation',90);
     colormap(colormap_paramater);
 
@@ -689,7 +791,7 @@ if algoParams.plot_debug
     axis off
     title("Phase Modulation (TE_2)","Interpreter","tex")
     hc = colorbar;
-    %clim([0 1])
+    clim([-1 1])
     ylabel(hc,'[rad]','Units', 'normalized', 'Position', [2.5, 0.5],'Rotation',90);
 
     nexttile(FW_tiles2, 6)
@@ -698,7 +800,7 @@ if algoParams.plot_debug
     axis off
     title("Amplitude Modulation (TE_2)","Interpreter","tex")
     hc = colorbar;
-    %clim([0 1.5])
+    clim([-0.1 0.1])
     ylabel(hc,'[a.u.]','Units', 'normalized', 'Position', [2.5, 0.5],'Rotation',90);
     colormap(colormap_paramater);
 end
@@ -769,7 +871,7 @@ if algoParams.plot_debug
     axis off
     title("Amplitude Modulation","Interpreter","tex")
     hc = colorbar;
-    %clim([0 1.5])
+    clim([-0.1 0.1])
     ylabel(hc,'[a.u.]','Units', 'normalized', 'Position', [2.5, 0.5],'Rotation',90);
 end
 
@@ -796,6 +898,36 @@ outParams.bipolar_error_map_theta = phi_map - 1i*eps_map;
 
 %% Fat-water separation for the corrected signal
 
+% Use FieldMap_DualGC as fm_init, if necessary
+if ~algoParams.fm_init && algoParams.transferFM
+    algoParams.fm_init = true;
+
+    % Account for uniform TEs
+    dTE = diff(imDataParams.TE);
+    if algoParams.TRY_PERIODIC_RESIDUAL==1 && sum(abs(dTE - dTE(1)))<1e-6
+        period = abs(1/(imDataParams.TE(2)-imDataParams.TE(1)));
+        num_periods = ceil(diff(algoParams.range_fm)/period/2);
+        NUM_FMS = 2*num_periods*ceil(algoParams.NUM_FMS/diff(algoParams.range_fm)*period);
+        range_fm = [-num_periods*period (num_periods*period-period/algoParams.NUM_FMS)];
+    else
+        NUM_FMS = algoParams.NUM_FMS;
+        range_fm = algoParams.range_fm;
+    end
+
+    % Set values outside range to range limits
+    FieldMap_DualGC(FieldMap_DualGC < range_fm(1)) = range_fm(1);
+    FieldMap_DualGC(FieldMap_DualGC > range_fm(2)) = range_fm(2);
+
+    % Generate fm indices
+    fms = linspace(range_fm(1), range_fm(2), NUM_FMS);
+    dfm = fms(2) - fms(1);
+
+    % Convert to indices
+    algoParams.index_fm_init = round((FieldMap_DualGC - range_fm(1))./dfm) + 1;
+    clear NUM_FMS range_fm dTE
+end
+
+imDataParams.images = corrected_bipolar_signal; % Originaly size[nx,ny,nz,ncoils,nechoes] Note: This specific order is required for GC algorithm
 imDataParams.TE = TEs_bipolar;
 
 if VERBOSE
@@ -806,8 +938,12 @@ end
 
 if algoParams.parallel
     % Allocate updated image data
-    for kk = 1:matrix_size(3)
-        imDataParams_cell{kk}.images = corrected_bipolar_signal(:,:,kk,:,:);
+    for kk = vec_slices
+        imDataParams_cell{kk}.images = corrected_bipolar_signal(:,:,kk,:,:);% Originaly size[nx,ny,nz,ncoils,nechoes] Note: This specific order is required for GC algorithm
+        algoParams_cell{kk} = algoParams;
+        if algoParams.fm_init
+            algoParams_cell{kk}.index_fm_init = algoParams.index_fm_init(:,:,kk);
+        end
     end
     GCsteps = mat2cell(GCsteps,ones(matrix_size(3),1));
     if algoParams.DO_OT
@@ -815,7 +951,7 @@ if algoParams.parallel
     end
 
     parfor kk = vec_slices
-        outParams_unipolar = fw_i2cm1i_3pluspoint_hernando_graphcut(imDataParams_cell{kk}, algoParams, VERBOSE);
+        outParams_unipolar = fw_i2cm1i_3pluspoint_hernando_graphcut(imDataParams_cell{kk}, algoParams_cell{kk}, VERBOSE);
 
         Water_unipolar{kk} = outParams_unipolar.species(1).amps;
         Fat_unipolar{kk} = outParams_unipolar.species(2).amps;
@@ -823,7 +959,7 @@ if algoParams.parallel
         R2_unipolar{kk} = outParams_unipolar.r2starmap;
 
         GCsteps{kk} = outParams_unipolar.GCsteps;
-        if algoParams.DO_OT
+        if algoParams_cell{kk}.DO_OT
             OTiters{kk} = outParams_unipolar.OTiters;
         end
     end
@@ -850,8 +986,7 @@ else
         if VERBOSE
             fprintf([num2str(kk) ', ']);
         end
-        imDataParams.images = corrected_bipolar_signal(:,:,kk,:,:); % Originaly size[nx,ny,nz,ncoils,nechoes] Note: This specific order is required for GC algorithm
-
+        imDataParams.sliceofint = kk;
         outParams_unipolar = fw_i2cm1i_3pluspoint_hernando_graphcut(imDataParams, algoParams, VERBOSE);
 
         Water_unipolar(:,:,kk) = outParams_unipolar.species(1).amps;
