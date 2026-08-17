@@ -551,10 +551,11 @@ if isfield(algoParams, 'sigma')
     clear padval Wmag Fmag reliable sigma R X Y kernel
 
     % Re-apply artificial wrap
-    solution_reg_imag = imag(correction_map_unwrapped);
-    solution_reg_imag(solution_reg_imag>pi/2) = solution_reg_imag(solution_reg_imag>pi/2) - pi;
-    solution_reg_imag(solution_reg_imag<-pi/2) = solution_reg_imag(solution_reg_imag<-pi/2) + pi;
-    correction_map = 1i.*solution_reg_imag + real(correction_map_unwrapped);
+    % solution_reg_imag = imag(correction_map_unwrapped);
+    % solution_reg_imag(solution_reg_imag>pi/2) = solution_reg_imag(solution_reg_imag>pi/2) - pi;
+    % solution_reg_imag(solution_reg_imag<-pi/2) = solution_reg_imag(solution_reg_imag<-pi/2) + pi;
+    % correction_map = 1i.*solution_reg_imag + real(correction_map_unwrapped);
+    correction_map = correction_map_unwrapped;
 end
 
 phi_map = imag(correction_map);
