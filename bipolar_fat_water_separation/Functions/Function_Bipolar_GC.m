@@ -292,10 +292,14 @@ end
 ff = zeros(size(c_ff));
 
 if binaryFLAG
-    ff(c_ff >= algoParams.weight) = 1;
-    ff(c_ff < algoParams.weight) = 0;
+    if ~isfield(algoParams, 'sigma')
+        ff(c_ff >= algoParams.weight) = 1;
+    else
+        ff(c_ff >= algoParams.weight) = c_ff(c_ff >= algoParams.weight);
+    end
 
-    wf = (1 - ff);
+    ff(c_ff < algoParams.weight) = 0;
+    wf = 1 - ff;
 else
     wf = ff;
 
@@ -497,6 +501,13 @@ else
         solution_reg_imag2 = squeeze(solution_reg_imag(1,:,:));
         solution_reg_imag2(solution_reg_imag2>pi/2) = solution_reg_imag2(solution_reg_imag2>pi/2) - pi;
         solution_reg_imag2(solution_reg_imag2<-pi/2) = solution_reg_imag2(solution_reg_imag2<-pi/2) + pi;
+
+        % Check if wrap was already present in correction_map_unwrapped (this is the case if the new diff is smaller than the old diff)
+        if abs(sum(diff(real(correction_map_unwrapped(:,:,kk)).*mask(:,:,kk),1,1),'all')) > abs(sum(diff(solution_reg_imag2.*mask(:,:,kk),1,1),'all')) || ...
+                abs(sum(diff(real(correction_map_unwrapped(:,:,kk)).*mask(:,:,kk),1,2),'all')) > abs(sum(diff(solution_reg_imag2.*mask(:,:,kk),1,2),'all'))
+            correction_map_unwrapped(:,:,kk) = 1i.*solution_reg_imag2 + squeeze(solution_reg_real(2,:,:)); % This will impart some wraps into correction_map_unwrapped, but less than what was present before. QualityGuided may take care of the rest
+        end
+
         correction_map(:,:,kk) = 1i.*solution_reg_imag2 + squeeze(solution_reg_real(2,:,:));
     end
 end
